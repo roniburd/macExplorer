@@ -461,6 +461,26 @@ final class DragDropTests: XCTestCase {
         }
     }
 
+    /// Finder's cue before a spring-loaded folder opens: it flashes (AppKit's emphasized highlight).
+    func testIconsGridFlashesAFolderBeforeItSpringsOpen() async throws {
+        let h = try await ContentTestHarness.make(self)
+        let (icons, folder) = try await hostIcons(h)
+        let info = FakeDraggingInfo(fileURLs: [h.url("a.txt")])
+        defer { info.release() }
+        info.draggingLocation = windowPoint(ofItem: try XCTUnwrap(folder.row(named: "Dest")), in: icons)
+        _ = icons.collectionView.draggingUpdated(info)
+        info.springLoadingHighlight = .emphasized
+        icons.collectionView.springLoadingHighlightChanged(info)
+        XCTAssertTrue(icons.springLoadingOpens)
+        info.springLoadingHighlight = .standard
+        icons.collectionView.springLoadingHighlightChanged(info)
+        XCTAssertFalse(icons.springLoadingOpens)
+        info.springLoadingHighlight = .emphasized
+        icons.collectionView.springLoadingHighlightChanged(info)
+        icons.collectionView.draggingExited(info)
+        XCTAssertFalse(icons.springLoadingOpens, "leaving ends the flash")
+    }
+
     func testIconsGridRefusesMovingItemsIntoTheirOwnFolder() async throws {
         let h = try await ContentTestHarness.make(self)
         let (icons, folder) = try await hostIcons(h)
@@ -483,5 +503,22 @@ final class DragDropTests: XCTestCase {
         XCTAssertEqual(icons.dropHighlight, .folder)
         icons.collectionView.draggingExited(info)
         XCTAssertNil(icons.dropHighlight)
+    }
+
+    // MARK: nothing inside a cell takes a drop away from its list
+
+    /// NSImageView registers for file and image drops even when it isn't editable, so an icon inside a cell became
+    /// the drop target over its whole area and refused the drop: only the label let drops through to the list.
+    func testNoViewInsideAListCellIsADropTarget() {
+        func registered(_ view: NSView) -> [String] {
+            let own = view.registeredDraggedTypes.isEmpty ? [] : ["\(type(of: view)): \(view.registeredDraggedTypes.count) types"]
+            return own + view.subviews.flatMap(registered)
+        }
+        let item = IconItem()
+        item.loadView()
+        XCTAssertEqual(registered(item.view), [], "Icons item")
+        XCTAssertEqual(registered(NameCellView()), [], "Details name cell")
+        XCTAssertEqual(registered(ColumnCellView()), [], "Columns cell")
+        XCTAssertEqual(registered(SidebarCellView(header: false)), [], "sidebar cell")
     }
 }

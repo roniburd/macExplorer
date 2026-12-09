@@ -22,9 +22,9 @@ final class NameCellView: NSTableCellView {
     /// Layout the Details rubber band mirrors to tell the name from blank space without a cell view.
     static let iconLeading: CGFloat = 2
     static let iconTextGap: CGFloat = 6
-    let iconView = NSImageView()
+    let iconView = PassiveImageView()
     let label = NSTextField(labelWithString: "")
-    let cloudBadge = NSImageView()
+    let cloudBadge = PassiveImageView()
     private(set) var rowID: RowID?
     private var iconSide: NSLayoutConstraint!
 

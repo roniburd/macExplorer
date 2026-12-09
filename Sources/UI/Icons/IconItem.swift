@@ -66,10 +66,10 @@ enum LabelTruncation {
 
 final class IconItem: NSCollectionViewItem {
     static let reuseID = NSUserInterfaceItemIdentifier("macx.iconItem")
-    let iconView = NSImageView()
+    let iconView = PassiveImageView()
     let label = NSTextField(wrappingLabelWithString: "")
     let highlight = NSView()
-    let cloudBadge = NSImageView()
+    let cloudBadge = PassiveImageView()
     /// Tier 2 (P2-17): the Quick Look thumbnail, aspect-fit inside the icon square with a 1 pt separator border.
     let thumbnailView = NSView()
     private(set) var rowID: RowID?
@@ -186,13 +186,13 @@ final class IconItem: NSCollectionViewItem {
 
     /// Selection is drawn from the model (§5.5); cut items are dimmed and italic (§8). A folder that a drag is over
     /// gets a light selection-coloured highlight.
-    func applyState(isCut: Bool, isSelected: Bool, emphasized: Bool, isDropTarget: Bool = false) {
+    func applyState(isCut: Bool, isSelected: Bool, emphasized: Bool, isDropTarget: Bool = false, springOpens: Bool = false) {
         view.alphaValue = isCut ? 0.5 : 1
         label.font = isCut ? CellStyle.smallItalicFont : CellStyle.smallFont
         label.textColor = isSelected && emphasized ? .alternateSelectedControlTextColor : .labelColor
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
             let color: NSColor? = isSelected ? (emphasized ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor)
-                : isDropTarget ? NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3) : nil
+                : isDropTarget ? NSColor.selectedContentBackgroundColor.withAlphaComponent(springOpens ? 0.85 : 0.3) : nil
             highlight.layer?.backgroundColor = color?.cgColor
         }
         updateThumbnailBorder()

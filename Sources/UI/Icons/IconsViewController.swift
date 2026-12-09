@@ -163,7 +163,10 @@ final class FileCollectionView: NSCollectionView, NSSpringLoadingDestination {
         if activated, let url = owner?.springLoadTarget(draggingInfo) { owner?.onSpringLoad?(url) }
     }
 
-    func springLoadingHighlightChanged(_ draggingInfo: any NSDraggingInfo) {}
+    /// Finder's cue: the folder flashes (emphasized) right before it springs open.
+    func springLoadingHighlightChanged(_ draggingInfo: any NSDraggingInfo) {
+        owner?.springLoadingOpens = draggingInfo.springLoadingHighlight == .emphasized
+    }
 }
 
 @MainActor
@@ -190,7 +193,14 @@ final class IconsViewController: NSViewController, FileListView, FocusableList, 
     var dropTarget: DropTarget?
     /// What a drag over the grid would drop into: a folder item, or the displayed folder (the whole grid).
     var dropHighlight: GridDropHighlight? {
-        didSet { if dropHighlight != oldValue { dropHighlightChanged() } }
+        didSet {
+            if dropHighlight == nil { springLoadingOpens = false }
+            if dropHighlight != oldValue { dropHighlightChanged() }
+        }
+    }
+    /// The highlighted folder is about to spring open: it is drawn emphasized.
+    var springLoadingOpens = false {
+        didSet { if springLoadingOpens != oldValue { reloadSelectionDrawing() } }
     }
     var onSpringLoad: ((URL) -> Void)?
     /// Installed by ContentViewController (P2-06): a middle-click on item `row` (the selection is not touched).
@@ -311,7 +321,7 @@ final class IconsViewController: NSViewController, FileListView, FocusableList, 
         for case let item as IconItem in collectionView.visibleItems() {
             guard let index = collectionView.indexPath(for: item)?.item, index < source.rowCount else { continue }
             item.applyState(isCut: source.isCut(row: index), isSelected: source.selection.rows.contains(index), emphasized: emphasized,
-                            isDropTarget: dropHighlight == .item(index))
+                            isDropTarget: dropHighlight == .item(index), springOpens: springLoadingOpens)
         }
     }
 

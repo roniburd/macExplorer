@@ -7,9 +7,9 @@ import MacxFS
 final class ColumnCellView: NSTableCellView {
     static let reuseID = NSUserInterfaceItemIdentifier("macx.cell.column")
     static let iconPoints: Double = 16
-    let iconView = NSImageView()
+    let iconView = PassiveImageView()
     let label = NSTextField(labelWithString: "")
-    let chevron = NSImageView()
+    let chevron = PassiveImageView()
     private(set) var rowID: RowID?
 
     override init(frame: NSRect) {

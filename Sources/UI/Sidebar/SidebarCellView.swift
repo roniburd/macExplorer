@@ -30,7 +30,7 @@ final class SidebarCellView: NSTableCellView {
             ])
             return
         }
-        let icon = NSImageView()
+        let icon = PassiveImageView()
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.imageScaling = .scaleProportionallyDown
         addSubview(icon)

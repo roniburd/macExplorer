@@ -31,6 +31,6 @@ final class FakeDraggingInfo: NSObject, @MainActor NSDraggingInfo {
                                 classes classArray: [AnyClass],
                                 searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
                                 using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
-    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    var springLoadingHighlight: NSSpringLoadingHighlight = .none
     func resetSpringLoading() {}
 }
