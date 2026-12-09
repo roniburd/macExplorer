@@ -115,6 +115,42 @@ final class FileCollectionView: NSCollectionView, NSSpringLoadingDestination {
         owner.handleRightMouseUp(event)
     }
 
+    // MARK: drop destination
+    // The grid is not isSelectable (the model owns the selection), and NSCollectionView then never asks its delegate
+    // about drops. So the grid answers the dragging-destination calls itself.
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let owner else { return super.draggingEntered(sender) }
+        return owner.gridDragUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let owner else { return super.draggingUpdated(sender) }
+        return owner.gridDragUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        guard let owner else { return super.draggingExited(sender) }
+        owner.dropHighlight = nil
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { owner != nil || super.prepareForDragOperation(sender) }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let owner else { return super.performDragOperation(sender) }
+        return owner.gridPerformDrop(sender)
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        guard let owner else { return super.concludeDragOperation(sender) }
+        owner.dropHighlight = nil
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        guard let owner else { return super.draggingEnded(sender) }
+        owner.dropHighlight = nil
+    }
+
     func springLoadingEntered(_ draggingInfo: any NSDraggingInfo) -> NSSpringLoadingOptions {
         owner?.springLoadTarget(draggingInfo) == nil ? .disabled : .enabled
     }
@@ -152,6 +188,10 @@ final class IconsViewController: NSViewController, FileListView, FocusableList, 
     var contextMenuProvider: ((Int?) -> NSMenu?)?
     /// Installed by ContentViewController (P1-36).
     var dropTarget: DropTarget?
+    /// What a drag over the grid would drop into: a folder item, or the displayed folder (the whole grid).
+    var dropHighlight: GridDropHighlight? {
+        didSet { if dropHighlight != oldValue { dropHighlightChanged() } }
+    }
     var onSpringLoad: ((URL) -> Void)?
     /// Installed by ContentViewController (P2-06): a middle-click on item `row` (the selection is not touched).
     var onNewTabGesture: ((NewTabGesture, Int) -> Void)?
@@ -270,7 +310,8 @@ final class IconsViewController: NSViewController, FileListView, FocusableList, 
         let emphasized = isEmphasized
         for case let item as IconItem in collectionView.visibleItems() {
             guard let index = collectionView.indexPath(for: item)?.item, index < source.rowCount else { continue }
-            item.applyState(isCut: source.isCut(row: index), isSelected: source.selection.rows.contains(index), emphasized: emphasized)
+            item.applyState(isCut: source.isCut(row: index), isSelected: source.selection.rows.contains(index), emphasized: emphasized,
+                            isDropTarget: dropHighlight == .item(index))
         }
     }
 
@@ -514,7 +555,7 @@ final class IconsViewController: NSViewController, FileListView, FocusableList, 
         item.configure(name: source.displayName(atRow: row), icon: context.icons.typeIcon(entry.typeIndex, points: points, scale: scale), points: points,
                        labelWidth: Double(layout.metrics.itemSize.width - 8), isCut: source.isCut(row: row),
                        isSelected: source.selection.rows.contains(row), emphasized: isEmphasized,
-                       isDataless: entry.flags.contains(.dataless), rowID: rowID)
+                       isDataless: entry.flags.contains(.dataless), rowID: rowID, isDropTarget: dropHighlight == .item(row))
         if settings.showThumbnails, let key = thumbnailKey(row: row, scale: CGFloat(scale)), let image = context.thumbnails.image(key) {
             item.setThumbnail(image, key: key, points: points)
             return   // the thumbnail replaces tiers 0/1

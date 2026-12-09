@@ -49,46 +49,63 @@ enum DragPasteboard {
     }
 }
 
-/// Up to 5 fanned icons plus a red count badge when more than one item is dragged.
-@MainActor
-enum DragImageComposer {
-    static func image(icons: [CGImage], count: Int, iconPoints: CGFloat = 48, scale: CGFloat = 2) -> NSImage {
-        let shown = Array(icons.prefix(5))
-        let step: CGFloat = 6
-        let fan = step * CGFloat(max(shown.count - 1, 0))
-        let size = NSSize(width: iconPoints + fan + 22, height: iconPoints + fan + 22)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return NSImage(size: size)
+/// How a dragged item looks: a list row (icon and name on one line) or a grid item (icon above its name).
+enum DragItemStyle: Equatable {
+    case row(iconPoints: CGFloat)
+    case grid(iconPoints: CGFloat)
+
+    var iconPoints: CGFloat {
+        switch self {
+        case .row(let points), .grid(let points): points
         }
-        context.scaleBy(x: scale, y: scale)
-        for (index, icon) in shown.enumerated().reversed() {
-            context.draw(icon, in: CGRect(x: CGFloat(index) * step, y: fan - CGFloat(index) * step, width: iconPoints, height: iconPoints))
-        }
-        if count > 1 {
-            let graphics = NSGraphicsContext(cgContext: context, flipped: false)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = graphics
-            let text = count.formatted() as NSString
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.white]
-            let textSize = text.size(withAttributes: attributes)
-            let width = max(textSize.width + 10, 20)
-            let badge = NSRect(x: size.width - width, y: size.height - 20, width: width, height: 20)
-            NSColor.systemRed.setFill()
-            NSBezierPath(roundedRect: badge, xRadius: 10, yRadius: 10).fill()
-            text.draw(at: NSPoint(x: badge.midX - textSize.width / 2, y: badge.midY - textSize.height / 2), withAttributes: attributes)
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        guard let image = context.makeImage() else { return NSImage(size: size) }
-        return NSImage(cgImage: image, size: size)
     }
 }
 
-/// Starts drags from a list. The session begins with ≤ 5 dragging items, and the full URL list is written in
-/// willBeginAt so 100k-item drags stay within budget (§5.6, §4.4).
+/// One drag image per dragged item, drawn like the item in its view, so the selection moves as the user sees it
+/// (Finder style). There is no count badge in the images: the drag manager badges the session with the number of
+/// items, the count a destination sets in numberOfValidItemsForDrop.
+@MainActor
+enum DragImageComposer {
+    static func itemImage(icon: CGImage, name: String, style: DragItemStyle, height: CGFloat, maxWidth: CGFloat) -> NSImage {
+        let points = style.iconPoints
+        let iconImage = NSImage(cgImage: icon, size: NSSize(width: points, height: points))
+        switch style {
+        case .row:
+            let attributes: [NSAttributedString.Key: Any] = [.font: CellStyle.font, .foregroundColor: NSColor.labelColor]
+            let text = name as NSString
+            let textSize = text.size(withAttributes: attributes)
+            let gap = NameCellView.iconTextGap
+            let width = max(min(points + gap + ceil(textSize.width) + 4, maxWidth), points)
+            let size = NSSize(width: width, height: max(height, points))
+            return NSImage(size: size, flipped: false) { _ in
+                iconImage.draw(in: NSRect(x: 0, y: (size.height - points) / 2, width: points, height: points))
+                let textRect = NSRect(x: points + gap, y: (size.height - textSize.height) / 2, width: max(width - points - gap, 0),
+                                      height: textSize.height)
+                text.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+                return true
+            }
+        case .grid:
+            let attributes: [NSAttributedString.Key: Any] = [.font: CellStyle.smallFont, .foregroundColor: NSColor.labelColor]
+            let text = name as NSString
+            let textSize = text.size(withAttributes: attributes)
+            let size = NSSize(width: max(maxWidth, points), height: max(height, points + textSize.height + 10))
+            return NSImage(size: size, flipped: true) { _ in
+                iconImage.draw(in: NSRect(x: (size.width - points) / 2, y: 4, width: points, height: points))
+                let width = min(ceil(textSize.width), size.width)
+                text.draw(with: NSRect(x: (size.width - width) / 2, y: points + 6, width: width, height: textSize.height),
+                          options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
+                return true
+            }
+        }
+    }
+}
+
+/// Starts drags from a list. Up to imagedItemLimit items get a dragging item and image; the full URL list is
+/// written in willBeginAt so 100k-item drags stay within budget (§5.6, §4.4).
 @MainActor
 final class DragSourceController: NSObject, NSDraggingSource {
+    /// At most this many items get drag images (and dragging items).
+    static let imagedItemLimit = 64
     private let icons: IconCache
     private var pendingURLs: [URL] = []
     private var pendingSecondary = false
@@ -138,55 +155,91 @@ final class DragSourceController: NSObject, NSDraggingSource {
         session = started
     }
 
-    func begin(event: NSEvent, rows: IndexSet, source: any RowSource, view: NSView, rowFrame: (Int) -> NSRect, secondary: Bool) {
+    /// `rowFrame(row)`: where the row is drawn in `view` (zero for a row in a collapsed group).
+    func begin(event: NSEvent, rows: IndexSet, source: any RowSource, view: NSView, rowFrame: (Int) -> NSRect, secondary: Bool,
+               style: DragItemStyle = .row(iconPoints: 16)) {
         let valid = rows.filteredIndexSet { $0 < source.rowCount }
         guard !valid.isEmpty else { return }
         if let folder = source as? FolderModel, folder.isRemote {
             if let environment {
-                beginRemote(event: event, rows: Array(valid), folder: folder, view: view, rowFrame: rowFrame, environment: environment)
+                beginRemote(event: event, rows: Array(valid), folder: folder, view: view, rowFrame: rowFrame, style: style,
+                            environment: environment)
             }
             return
         }
-        let sample = Array(valid.prefix(5))
+        let sample = Array(valid.prefix(Self.imagedItemLimit))
         begin(event: event, urls: valid.map { source.url(atRow: $0) }, typeIndices: sample.map { source.entry(atRow: $0).typeIndex },
-              view: view, frame: { rowFrame(sample[$0]) }, secondary: secondary)
+              names: sample.map { source.displayName(atRow: $0) }, view: view, frame: { rowFrame(sample[$0]) }, secondary: secondary,
+              style: style)
     }
 
-    /// Any URLs (the sidebar's tree folders): `typeIndices` and `frame(i)` describe the first ≤ 5 of them.
-    func begin(event: NSEvent, urls: [URL], typeIndices: [UInt16], view: NSView, frame: (Int) -> NSRect, secondary: Bool) {
+    /// Any URLs (the sidebar's tree folders): `typeIndices`, `names` and `frame(i)` describe the first of them, up to
+    /// imagedItemLimit. `names` defaults to the URLs' last path components.
+    func begin(event: NSEvent, urls: [URL], typeIndices: [UInt16], names: [String]? = nil, view: NSView, frame: (Int) -> NSRect,
+               secondary: Bool, style: DragItemStyle = .row(iconPoints: 16)) {
         guard !urls.isEmpty, !isDragging else { return }
         pendingURLs = urls
         pendingSecondary = secondary
         isDragging = true
-        let sample = Array(typeIndices.prefix(min(5, urls.count)))
-        let scale = Double(view.window?.backingScaleFactor ?? 2)
-        let composite = DragImageComposer.image(icons: sample.map { icons.typeIcon($0, points: 48, scale: scale) },
-                                                count: urls.count, scale: CGFloat(scale))
-        let items: [NSDraggingItem] = sample.indices.map { index in
+        let count = min(typeIndices.count, urls.count, Self.imagedItemLimit)
+        let images = Self.layout(count: count, pointer: view.convert(event.locationInWindow, from: nil), visible: view.visibleRect,
+                                 style: style, frame: frame) { index, height, width in
+            DragImageComposer.itemImage(icon: self.icon(typeIndices[index], style, view), name: names?[index] ?? urls[index].lastPathComponent,
+                                        style: style, height: height, maxWidth: width)
+        }
+        let items: [NSDraggingItem] = (0..<count).map { index in
             let item = NSDraggingItem(pasteboardWriter: urls[index] as NSURL)
-            let origin = frame(index).origin
-            if index == 0 {
-                item.setDraggingFrame(NSRect(origin: origin, size: composite.size), contents: composite)
-            } else {
-                item.setDraggingFrame(NSRect(origin: origin, size: NSSize(width: 1, height: 1)), contents: nil)
-            }
+            item.setDraggingFrame(images[index].frame, contents: images[index].image)
             return item
         }
         start(items, view: view, event: event)
     }
 
+    private func icon(_ typeIndex: UInt16, _ style: DragItemStyle, _ view: NSView) -> CGImage {
+        icons.typeIcon(typeIndex, points: Double(style.iconPoints), scale: Double(view.window?.backingScaleFactor ?? 2))
+    }
+
+    /// Each item's image where it is drawn. A row's image starts just left of the pointer (in the name column).
+    /// An item with no frame (a collapsed group) or one scrolled far out of view sits under the pointer, so the
+    /// drag stays one compact group.
+    static func layout(count: Int, pointer: NSPoint, visible: NSRect, style: DragItemStyle, frame: (Int) -> NSRect,
+                       image: (_ index: Int, _ height: CGFloat, _ maxWidth: CGFloat) -> NSImage) -> [(frame: NSRect, image: NSImage)] {
+        let near = visible.insetBy(dx: 0, dy: -max(visible.height, 200))
+        return (0..<count).map { index in
+            let itemFrame = frame(index)
+            let known = !itemFrame.isEmpty && near.intersects(itemFrame)
+            let picture: NSImage
+            var rect: NSRect
+            switch style {
+            case .row(let points):
+                picture = image(index, known ? itemFrame.height : points + 4, 320)
+                rect = NSRect(origin: NSPoint(x: pointer.x - points - 8, y: itemFrame.minY), size: picture.size)
+            case .grid(let points):
+                picture = image(index, known ? itemFrame.height : points + 30, known ? itemFrame.width : points + 40)
+                rect = NSRect(origin: itemFrame.origin, size: picture.size)
+            }
+            if !known {
+                let step = CGFloat(min(index, 8)) * 3
+                rect.origin = NSPoint(x: pointer.x - rect.width / 2 + step, y: pointer.y - rect.height / 2 + step)
+            }
+            return (rect, picture)
+        }
+    }
+
     /// Remote rows (spec §4.5): one file promise per item, downloaded only when dropped.
     private func beginRemote(event: NSEvent, rows: [Int], folder: FolderModel, view: NSView, rowFrame: (Int) -> NSRect,
-                             environment: CoreEnvironment) {
+                             style: DragItemStyle, environment: CoreEnvironment) {
         guard !isDragging else { return }
         let delegate = RemoteFilePromiseDelegate(environment: environment)
         promiseDelegate = delegate
         pendingRemote = true
         isDragging = true
-        let scale = Double(view.window?.backingScaleFactor ?? 2)
-        let sample = Array(rows.prefix(5))
-        let composite = DragImageComposer.image(icons: sample.map { icons.typeIcon(folder.entry(atRow: $0).typeIndex, points: 48, scale: scale) },
-                                                count: rows.count, scale: CGFloat(scale))
+        let count = min(rows.count, Self.imagedItemLimit)
+        let images = Self.layout(count: count, pointer: view.convert(event.locationInWindow, from: nil), visible: view.visibleRect,
+                                 style: style, frame: { rowFrame(rows[$0]) }) { index, height, width in
+            DragImageComposer.itemImage(icon: self.icon(folder.entry(atRow: rows[index]).typeIndex, style, view),
+                                        name: folder.displayName(atRow: rows[index]), style: style, height: height, maxWidth: width)
+        }
         let items: [NSDraggingItem] = rows.enumerated().map { index, row in
             let kind: RemoteItemKind = folder.entry(atRow: row).kind == .directory ? .directory : .file
             let provider = RemoteFilePromiseProvider(
@@ -194,9 +247,12 @@ final class DragSourceController: NSObject, NSDraggingSource {
                 fileType: RemoteFilePromiseProvider.fileType(for: RemoteItem(name: folder.name(atRow: row), kind: kind)),
                 delegate: delegate)
             let item = NSDraggingItem(pasteboardWriter: provider)
-            let origin = index < sample.count ? rowFrame(row).origin : rowFrame(sample[0]).origin
-            item.setDraggingFrame(NSRect(origin: origin, size: index == 0 ? composite.size : NSSize(width: 1, height: 1)),
-                                  contents: index == 0 ? composite : nil)
+            // Every promise is a dragging item of its own; past the imaged ones they ride, invisible, with the first.
+            if index < count {
+                item.setDraggingFrame(images[index].frame, contents: images[index].image)
+            } else {
+                item.setDraggingFrame(NSRect(origin: images[0].frame.origin, size: NSSize(width: 1, height: 1)), contents: nil)
+            }
             return item
         }
         start(items, view: view, event: event)

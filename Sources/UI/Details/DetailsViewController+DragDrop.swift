@@ -10,7 +10,8 @@ extension DetailsViewController {
               RightDragTracker.exceedsThreshold(from: start, to: event.locationInWindow) else { return }
         mouse.cancelPendingForDrag()
         let rows = source.selection.rows.contains(row) ? source.selection.rows : IndexSet(integer: row)
-        dragSource.begin(event: event, rows: rows, source: source, view: tableView, rowFrame: modelRowFrame, secondary: false)
+        dragSource.begin(event: event, rows: rows, source: source, view: tableView, rowFrame: modelRowFrame, secondary: false,
+                         style: dragStyle)
     }
 
     func handleRightMouseDown(_ event: NSEvent) {
@@ -26,8 +27,10 @@ extension DetailsViewController {
         if !source.selection.rows.contains(row) { source.select(.set(IndexSet(integer: row), cursor: row)) }
         reloadSelectionDrawing()
         dragSource.begin(event: event, rows: source.selection.rows, source: source, view: tableView, rowFrame: modelRowFrame,
-                         secondary: true)
+                         secondary: true, style: dragStyle)
     }
+
+    private var dragStyle: DragItemStyle { .row(iconPoints: CGFloat(iconPoints)) }
 
     /// A model row's frame in the table (zero while its group is collapsed): drag images.
     private func modelRowFrame(_ row: Int) -> NSRect {

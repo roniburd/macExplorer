@@ -130,7 +130,7 @@ final class IconItem: NSCollectionViewItem {
     }
 
     func configure(name: String, icon: CGImage, points: Double, labelWidth: Double, isCut: Bool, isSelected: Bool,
-                   emphasized: Bool, isDataless: Bool, rowID: RowID) {
+                   emphasized: Bool, isDataless: Bool, rowID: RowID, isDropTarget: Bool = false) {
         self.rowID = rowID
         setIcon(icon, points: points)
         if name != shownName || labelWidth != shownWidth || isCut != shownCut {
@@ -143,7 +143,7 @@ final class IconItem: NSCollectionViewItem {
         label.toolTip = name
         cloudBadge.isHidden = !isDataless
         view.setAccessibilityLabel(isCut ? String(format: L10n.string("%@, cut"), name) : name)
-        applyState(isCut: isCut, isSelected: isSelected, emphasized: emphasized)
+        applyState(isCut: isCut, isSelected: isSelected, emphasized: emphasized, isDropTarget: isDropTarget)
     }
 
     /// The tier 0/1 type or file icon; replaces a thumbnail on show.
@@ -184,13 +184,15 @@ final class IconItem: NSCollectionViewItem {
         updateThumbnailBorder()   // the separator colour follows light/dark
     }
 
-    /// Selection is drawn from the model (§5.5); cut items are dimmed and italic (§8).
-    func applyState(isCut: Bool, isSelected: Bool, emphasized: Bool) {
+    /// Selection is drawn from the model (§5.5); cut items are dimmed and italic (§8). A folder that a drag is over
+    /// gets a light selection-coloured highlight.
+    func applyState(isCut: Bool, isSelected: Bool, emphasized: Bool, isDropTarget: Bool = false) {
         view.alphaValue = isCut ? 0.5 : 1
         label.font = isCut ? CellStyle.smallItalicFont : CellStyle.smallFont
         label.textColor = isSelected && emphasized ? .alternateSelectedControlTextColor : .labelColor
         view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color: NSColor? = isSelected ? (emphasized ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor) : nil
+            let color: NSColor? = isSelected ? (emphasized ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor)
+                : isDropTarget ? NSColor.selectedContentBackgroundColor.withAlphaComponent(0.3) : nil
             highlight.layer?.backgroundColor = color?.cgColor
         }
         updateThumbnailBorder()

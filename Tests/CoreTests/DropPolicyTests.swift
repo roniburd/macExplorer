@@ -102,4 +102,14 @@ final class DropPolicyTests: XCTestCase {
         XCTAssertFalse(DropPolicy.isSelfOrDescendant(source: "/w/Caf\u{E9}", destination: "/w/Cafe\u{301}/x"))
         XCTAssertTrue(DropPolicy.isSelfOrDescendant(source: "/w/Cafe\u{301}", destination: "/w/Cafe\u{301}/x"))
     }
+
+    /// A move into the folder the items are already in does nothing, so it is refused (Finder snaps back too).
+    /// Copying there is still offered (⌥-drag duplicates).
+    func testMoveIntoTheItemsOwnFolderIsRefused() {
+        XCTAssertEqual(op(["/w/a.txt", "/w/b.txt"], "/w"), .none)
+        XCTAssertEqual(op(["/w/a.txt"], "/w/", .command), .none)
+        XCTAssertEqual(op(["/w/a.txt"], "/w", .option), .copy)
+        XCTAssertEqual(op(["/w/a.txt", "/x/b.txt"], "/w"), .move, "one item from elsewhere still moves")
+        XCTAssertEqual(op(["/w/a.txt"], "/w", secondary: true), .menu)
+    }
 }

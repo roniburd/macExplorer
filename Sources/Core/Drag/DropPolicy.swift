@@ -17,7 +17,8 @@ public struct DragModifiers: OptionSet, Sendable, Hashable {
 public enum DropPolicy {
     public static let secondaryDragType: String = "com.macexplorer.secondary-drag"
 
-    /// Pure, in-memory, no file-system calls. none if any source is the destination or an ancestor of it.
+    /// Pure, in-memory, no file-system calls. none if any source is the destination or an ancestor of it, and for a
+    /// move when every source is already in the destination (it would do nothing).
     /// Default: move same volume / copy cross volume; ⌥ copy; ⌘ move; ⌥⌘ alias; ⌃ or secondary drag → menu.
     public static func operation(sources: [String], destination: String, modifiers: DragModifiers,
                                  isSecondaryDrag: Bool, mountTable: MountTable) -> DragOperation {
@@ -26,8 +27,14 @@ public enum DropPolicy {
         if isSecondaryDrag || modifiers.contains(.control) { return .menu }
         if modifiers.contains([.option, .command]) { return .alias }
         if modifiers.contains(.option) { return .copy }
-        if modifiers.contains(.command) { return .move }
-        return sources.allSatisfy { mountTable.isSameVolume($0, destination) } ? .move : .copy
+        let move = modifiers.contains(.command) || sources.allSatisfy { mountTable.isSameVolume($0, destination) }
+        if move, sources.allSatisfy({ isInFolder(source: $0, folder: destination) }) { return .none }
+        return move ? .move : .copy
+    }
+
+    /// The source's parent is the folder (lexical and byte-wise, on standardized paths).
+    static func isInFolder(source: String, folder: String) -> Bool {
+        LexicalPath.same(LexicalPath.parent(of: LexicalPath.standardize(source)), LexicalPath.standardize(folder))
     }
 
     /// Lexical path-prefix check on standardized paths, component-wise and byte-wise.

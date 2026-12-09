@@ -415,7 +415,7 @@ final class BrowserColumnController: NSViewController, FileListView, FocusableLi
         mouse.cancelPendingForDrag()
         let rows = model.selection.rows.contains(row) ? model.selection.rows : IndexSet(integer: row)
         dragSource.begin(event: event, rows: rows, source: model, view: tableView, rowFrame: { [tableView] in tableView.rect(ofRow: $0) },
-                         secondary: false)
+                         secondary: false, style: .row(iconPoints: CGFloat(ColumnCellView.iconPoints)))
     }
 
     func handleRightMouseDown(_ event: NSEvent) {
@@ -432,7 +432,8 @@ final class BrowserColumnController: NSViewController, FileListView, FocusableLi
         if !model.selection.rows.contains(row) { model.select(.set(IndexSet(integer: row), cursor: row)) }
         reloadSelectionDrawing()
         dragSource.begin(event: event, rows: model.selection.rows, source: model, view: tableView,
-                         rowFrame: { [tableView] in tableView.rect(ofRow: $0) }, secondary: true)
+                         rowFrame: { [tableView] in tableView.rect(ofRow: $0) }, secondary: true,
+                         style: .row(iconPoints: CGFloat(ColumnCellView.iconPoints)))
     }
 
     func handleRightMouseUp(_ event: NSEvent) {

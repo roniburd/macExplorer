@@ -17,7 +17,8 @@ final class FakeDraggingInfo: NSObject, @MainActor NSDraggingInfo {
     func release() { draggingPasteboard.releaseGlobally() }
 
     var draggingDestinationWindow: NSWindow? { nil }
-    var draggingLocation: NSPoint { .zero }
+    /// Window coordinates of the pointer; tests set it over the item they drop onto.
+    var draggingLocation: NSPoint = .zero
     var draggedImageLocation: NSPoint { .zero }
     var draggedImage: NSImage? { nil }
     var draggingSource: Any? { nil }

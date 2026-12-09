@@ -43,15 +43,38 @@ final class DragDropTests: XCTestCase {
         XCTAssertEqual(DragPasteboard.readURLs(from: pasteboard(h)).map(\.path), urls.map(\.path), "promised items read back")
     }
 
-    func testDragImageComposerCapsAtFiveIcons() async throws {
+    func testDragImagesShowEachItemWithItsNameAndNoBadge() async throws {
         let h = try await ContentTestHarness.make(self)
-        let icon = h.context.icons.typeIcon(TypeRegistry.dataIndex, points: 48, scale: 2)
-        let one = DragImageComposer.image(icons: [icon], count: 1)
-        let two = DragImageComposer.image(icons: [icon, icon], count: 2)
-        let five = DragImageComposer.image(icons: Array(repeating: icon, count: 5), count: 5)
-        let many = DragImageComposer.image(icons: Array(repeating: icon, count: 10), count: 10_000)
-        XCTAssertLessThan(one.size.width, two.size.width)
-        XCTAssertEqual(five.size, many.size, "at most 5 icons are drawn")
+        let icon = h.context.icons.typeIcon(TypeRegistry.dataIndex, points: 16, scale: 2)
+        let short = DragImageComposer.itemImage(icon: icon, name: "a.txt", style: .row(iconPoints: 16), height: 22, maxWidth: 320)
+        let long = DragImageComposer.itemImage(icon: icon, name: String(repeating: "long name ", count: 10), style: .row(iconPoints: 16),
+                                               height: 22, maxWidth: 320)
+        XCTAssertEqual(short.size.height, 22, "a row image is as tall as the row")
+        XCTAssertGreaterThan(short.size.width, 16, "icon and name")
+        XCTAssertEqual(long.size.width, 320, "long names are cut at maxWidth")
+        let grid = DragImageComposer.itemImage(icon: icon, name: "a.txt", style: .grid(iconPoints: 64), height: 110, maxWidth: 96)
+        XCTAssertEqual(grid.size, NSSize(width: 96, height: 110), "a grid image is the item's size")
+    }
+
+    /// One image per item where the item is drawn, capped, so the selection moves as it is laid out (Finder style).
+    func testDragImageLayoutKeepsItemPositionsAndGathersHiddenOnes() {
+        let visible = NSRect(x: 0, y: 0, width: 600, height: 400)
+        let frames = [NSRect(x: 0, y: 40, width: 600, height: 22), NSRect(x: 0, y: 62, width: 600, height: 22), .zero,
+                      NSRect(x: 0, y: 50_000, width: 600, height: 22)]
+        let pointer = NSPoint(x: 120, y: 50)
+        let laidOut = DragSourceController.layout(count: frames.count, pointer: pointer, visible: visible, style: .row(iconPoints: 16),
+                                                  frame: { frames[$0] }) { _, height, _ in NSImage(size: NSSize(width: 100, height: height)) }
+        XCTAssertEqual(laidOut.count, 4)
+        XCTAssertEqual(laidOut[0].frame, NSRect(x: 96, y: 40, width: 100, height: 22), "at its row, next to the pointer")
+        XCTAssertEqual(laidOut[1].frame.minY, 62, "the next row below it")
+        for index in [2, 3] {
+            XCTAssertLessThan(abs(laidOut[index].frame.midY - pointer.y), 40, "item \(index) (collapsed / far away) stays near the pointer")
+        }
+        let grid = DragSourceController.layout(count: 1, pointer: pointer, visible: visible, style: .grid(iconPoints: 64),
+                                               frame: { _ in NSRect(x: 200, y: 10, width: 96, height: 110) }) { _, height, width in
+            NSImage(size: NSSize(width: width, height: height))
+        }
+        XCTAssertEqual(grid[0].frame, NSRect(x: 200, y: 10, width: 96, height: 110), "a grid item's image covers the item")
     }
 
     private func dragEvent() throws -> NSEvent {
@@ -400,5 +423,65 @@ final class DragDropTests: XCTestCase {
         XCTAssertTrue(h.exists("a.txt"), "nothing moves until the question is answered")
         interaction.open()
         try await h.waitUntil("kept both") { h.exists("sub/a 2.txt") && !h.exists("a.txt") }
+    }
+
+    // MARK: Icons grid as a drop destination (the grid is not isSelectable, so it handles drops itself)
+
+    private func hostIcons(_ h: ContentTestHarness) async throws -> (IconsViewController, FolderModel) {
+        try h.dir("Dest"); for name in ["a.txt", "b.txt", "c.txt"] { try h.file(name) }
+        let folder = try await h.openFolder()
+        let icons = IconsViewController(context: h.context)
+        icons.dropTarget = DropTarget(context: h.context)
+        try h.host(icons, size: NSSize(width: 620, height: 500))
+        icons.bind(folder)
+        icons.view.layoutSubtreeIfNeeded()
+        return (icons, folder)
+    }
+
+    private func windowPoint(ofItem row: Int, in icons: IconsViewController) -> NSPoint {
+        let frame = icons.layout.frame(forItem: row)
+        return icons.collectionView.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+    }
+
+    func testIconsGridAcceptsDropOntoAFolderItem() async throws {
+        let h = try await ContentTestHarness.make(self)
+        let (icons, folder) = try await hostIcons(h)
+        let info = FakeDraggingInfo(fileURLs: [h.url("a.txt"), h.url("b.txt")])
+        defer { info.release() }
+        info.draggingLocation = windowPoint(ofItem: try XCTUnwrap(folder.row(named: "Dest")), in: icons)
+        XCTAssertEqual(icons.collectionView.draggingEntered(info), .move)
+        XCTAssertEqual(icons.collectionView.draggingUpdated(info), .move)
+        XCTAssertEqual(icons.dropHighlight, .item(try XCTUnwrap(folder.row(named: "Dest"))))
+        XCTAssertEqual(info.numberOfValidItemsForDrop, 2)
+        XCTAssertTrue(icons.collectionView.performDragOperation(info))
+        icons.collectionView.concludeDragOperation(info)
+        XCTAssertNil(icons.dropHighlight, "the highlight goes with the drag")
+        try await h.waitUntil("moved into Dest") {
+            h.exists("Dest/a.txt") && h.exists("Dest/b.txt") && !h.exists("a.txt") && !h.exists("b.txt")
+        }
+    }
+
+    func testIconsGridRefusesMovingItemsIntoTheirOwnFolder() async throws {
+        let h = try await ContentTestHarness.make(self)
+        let (icons, folder) = try await hostIcons(h)
+        let info = FakeDraggingInfo(fileURLs: [h.url("a.txt"), h.url("b.txt")])
+        defer { info.release() }
+        info.draggingLocation = windowPoint(ofItem: try XCTUnwrap(folder.row(named: "c.txt")), in: icons)
+        XCTAssertEqual(icons.collectionView.draggingUpdated(info), [], "over a file → the displayed folder, where they already are")
+        XCTAssertNil(icons.dropHighlight)
+        icons.collectionView.draggingExited(info)
+    }
+
+    func testIconsGridHighlightsTheWholeFolderForADropFromElsewhere() async throws {
+        let h = try await ContentTestHarness.make(self)
+        try h.dir("Other"); try h.file("Other/x.txt")
+        let (icons, folder) = try await hostIcons(h)
+        let info = FakeDraggingInfo(fileURLs: [h.url("Other/x.txt")])
+        defer { info.release() }
+        info.draggingLocation = windowPoint(ofItem: try XCTUnwrap(folder.row(named: "c.txt")), in: icons)
+        XCTAssertEqual(icons.collectionView.draggingUpdated(info), .move)
+        XCTAssertEqual(icons.dropHighlight, .folder)
+        icons.collectionView.draggingExited(info)
+        XCTAssertNil(icons.dropHighlight)
     }
 }
