@@ -5,6 +5,15 @@
     <link>https://roniburd.github.io/macExplorer/appcast.xml</link>
     <language>en</language>
     <item>
+      <title>MacExplorer 0.12.1</title>
+      <pubDate>Wed, 09 Dec 2026 19:27:05 GMT</pubDate>
+      <sparkle:version>460</sparkle:version>
+      <sparkle:shortVersionString>0.12.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/roniburd/macExplorer/releases/tag/v0.12.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/roniburd/macExplorer/releases/download/v0.12.1/MacExplorer-0.12.1.zip" length="13515552" type="application/octet-stream" sparkle:edSignature="0mwJsG5W7XkHUmT8G80VrWJwh95DBmCumEOF2jAEp2UyClGl0nKAyh4/a1mPU4U6+FDf6j+yXeNaln2UEk83Dw==" />
+    </item>
+    <item>
       <title>MacExplorer 0.12.0</title>
       <pubDate>Thu, 19 Nov 2026 22:05:08 GMT</pubDate>
       <sparkle:version>459</sparkle:version>
