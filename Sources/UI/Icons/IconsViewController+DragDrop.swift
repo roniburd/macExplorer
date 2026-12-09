@@ -10,7 +10,7 @@ extension IconsViewController {
         mouse.cancelPendingForDrag()
         let rows = source.selection.rows.contains(row) ? source.selection.rows : IndexSet(integer: row)
         dragSource.begin(event: event, rows: rows, source: source, view: collectionView, rowFrame: { [layout] in layout.frame(forItem: $0) },
-                         secondary: false, style: dragStyle)
+                         secondary: false, style: dragStyle, leader: row)
     }
 
     private var dragStyle: DragItemStyle { .grid(iconPoints: CGFloat(layout.iconSize.points)) }
@@ -27,7 +27,7 @@ extension IconsViewController {
         if !source.selection.rows.contains(row) { source.select(.set(IndexSet(integer: row), cursor: row)) }
         reloadSelectionDrawing()
         dragSource.begin(event: event, rows: source.selection.rows, source: source, view: collectionView,
-                         rowFrame: { [layout] in layout.frame(forItem: $0) }, secondary: true, style: dragStyle)
+                         rowFrame: { [layout] in layout.frame(forItem: $0) }, secondary: true, style: dragStyle, leader: row)
     }
 
     func handleRightMouseUp(_ event: NSEvent) {
@@ -54,16 +54,45 @@ extension IconsViewController {
         return operation
     }
 
+    /// A drop onto a folder item flies the images into the folder's icon (Finder); elsewhere they just vanish.
+    func gridPrepareDrop(_ info: any NSDraggingInfo) -> Bool {
+        info.animatesToDestination = folder.map { gridDropDestination(info, folder: $0).folderRow != nil } ?? false
+        return true
+    }
+
     func gridPerformDrop(_ info: any NSDraggingInfo) -> Bool {
         defer { dropHighlight = nil }
         guard let folder, let dropTarget else { return false }
-        return dropTarget.perform(info, destination: gridDropDestination(info, folder: folder).url, in: collectionView)
+        let destination = gridDropDestination(info, folder: folder)
+        let accepted = dropTarget.perform(info, destination: destination.url, in: collectionView)
+        if accepted, let row = destination.folderRow { flyIn(info, to: folderIconTarget(row)) }
+        return accepted
     }
 
-    private func gridDropDestination(_ info: any NSDraggingInfo, folder: FolderModel) -> (url: URL, retargetToFolder: Bool, row: Int?) {
+    /// The images shrink into the folder's icon. At most imagedItemLimit dragging items are touched, read as
+    /// plain pasteboard items, so a 100k-item drop resolves no promised URLs.
+    private func flyIn(_ info: any NSDraggingInfo, to target: NSRect) {
+        let limit = DragSourceController.imagedItemLimit
+        info.enumerateDraggingItems(options: [], for: collectionView, classes: [NSPasteboardItem.self], searchOptions: [:]) {
+            item, index, stop in
+            item.draggingFrame = target
+            if index >= limit - 1 { stop.pointee = true }
+        }
+    }
+
+    /// A 24 pt square at the centre of item `row`'s icon, in grid coordinates.
+    func folderIconTarget(_ row: Int) -> NSRect {
+        let frame = layout.frame(forItem: row)
+        let points = CGFloat(layout.iconSize.points)
+        let center = NSPoint(x: frame.midX, y: frame.minY + 6 + points / 2)
+        return NSRect(x: center.x - 12, y: center.y - 12, width: 24, height: 24)
+    }
+
+    private func gridDropDestination(_ info: any NSDraggingInfo, folder: FolderModel)
+        -> (url: URL, retargetToFolder: Bool, row: Int?, folderRow: Int?) {
         let row = layout.itemIndex(at: collectionView.convert(info.draggingLocation, from: nil))
         let result = DropRetarget.destination(row: row ?? -1, onRow: row != nil, folder: folder)
-        return (result.url, result.retargetToFolder, row)
+        return (result.url, result.retargetToFolder, row, result.retargetToFolder ? nil : row)
     }
 
     func dropHighlightChanged() {

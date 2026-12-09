@@ -59,6 +59,8 @@ enum DragItemStyle: Equatable {
         case .row(let points), .grid(let points): points
         }
     }
+
+    var isGrid: Bool { if case .grid = self { true } else { false } }
 }
 
 /// One drag image per dragged item, drawn like the item in its view, so the selection moves as the user sees it
@@ -98,6 +100,48 @@ enum DragImageComposer {
             }
         }
     }
+
+    /// A grid item as two drag image components, so formations that show only icons (the pile) drop the names:
+    /// the icon, and the name in an accent capsule with white text (Finder's dragged-name look). `size` is the
+    /// item's drag frame size; frames are in the item's coordinates, top-down when the source view is flipped.
+    static func gridComponents(icon: CGImage, name: String, iconPoints points: CGFloat, size: NSSize,
+                               flipped: Bool) -> [NSDraggingImageComponent] {
+        let attributes: [NSAttributedString.Key: Any] = [.font: CellStyle.smallFont, .foregroundColor: NSColor.white]
+        let text = name as NSString
+        let textSize = text.size(withAttributes: attributes)
+        let iconTop: CGFloat = 4
+        let labelSize = NSSize(width: min(ceil(textSize.width) + 10, size.width), height: ceil(textSize.height) + 2)
+        let labelTop = iconTop + points + 2
+        func rect(top: CGFloat, size item: NSSize) -> NSRect {
+            NSRect(x: (size.width - item.width) / 2, y: flipped ? top : size.height - top - item.height, width: item.width,
+                   height: item.height)
+        }
+        let iconComponent = NSDraggingImageComponent(key: .icon)
+        iconComponent.contents = NSImage(cgImage: icon, size: NSSize(width: points, height: points))
+        iconComponent.frame = rect(top: iconTop, size: NSSize(width: points, height: points))
+        let labelComponent = NSDraggingImageComponent(key: .label)
+        labelComponent.contents = NSImage(size: labelSize, flipped: false) { bounds in
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+            text.draw(with: bounds.insetBy(dx: 5, dy: 1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                      attributes: attributes)
+            return true
+        }
+        labelComponent.frame = rect(top: labelTop, size: labelSize)
+        return [iconComponent, labelComponent]
+    }
+}
+
+/// When a drag gathers into a pile (Finder style): only once the pointer is well outside the source view, and it
+/// spreads out again only well back inside, so it doesn't flap at the edge.
+enum PileLatch {
+    static let gatherOutside: CGFloat = 8
+    static let spreadInside: CGFloat = 24
+
+    static func piled(_ piled: Bool, pointer: NSPoint, sourceRect: NSRect) -> Bool {
+        if piled { return !sourceRect.insetBy(dx: spreadInside, dy: spreadInside).contains(pointer) }
+        return !sourceRect.insetBy(dx: -gatherOutside, dy: -gatherOutside).contains(pointer)
+    }
 }
 
 /// Starts drags from a list. Up to imagedItemLimit items get a dragging item and image; the full URL list is
@@ -116,12 +160,19 @@ final class DragSourceController: NSObject, NSDraggingSource {
     private(set) var isDragging = false
     /// The session `begin` started; only its `endedAt` ends the drag (an older session's late callback doesn't).
     private var session: AnyObject?
+    /// Icons drags gather into a pile outside the source view (not remote drags, not with Reduce Motion).
+    private weak var sourceView: NSView?
+    private(set) var allowsPile = false
+    private(set) var piled = false
+    /// Seam for tests: Reduce Motion keeps the group spread out everywhere.
+    var reduceMotion: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Starts the AppKit session (tests replace it: a real session would run a drag loop). Nil: no session started.
     var startSession: @MainActor (_ view: NSView, _ items: [NSDraggingItem], _ event: NSEvent,
                                   _ source: DragSourceController) -> AnyObject? = { view, items, event, source in
         let session = view.beginDraggingSession(with: items, event: event, source: source)
         session.animatesToStartingPositionsOnCancelOrFail = true
         session.draggingFormation = .none
+        session.draggingLeaderIndex = 0
         return session
     }
 
@@ -145,9 +196,15 @@ final class DragSourceController: NSObject, NSDraggingSource {
         pendingRemote = false
         isDragging = false
         session = nil
+        sourceView = nil
+        allowsPile = false
+        piled = false
     }
 
-    private func start(_ items: [NSDraggingItem], view: NSView, event: NSEvent) {
+    private func start(_ items: [NSDraggingItem], view: NSView, event: NSEvent, style: DragItemStyle) {
+        sourceView = view
+        piled = false
+        allowsPile = style.isGrid && !pendingRemote && !reduceMotion()
         guard let started = startSession(view, items, event, self) else {
             NSLog("MacExplorer couldn't start a drag from %@", String(describing: type(of: view)))
             return endDrag()
@@ -155,14 +212,15 @@ final class DragSourceController: NSObject, NSDraggingSource {
         session = started
     }
 
-    /// `rowFrame(row)`: where the row is drawn in `view` (zero for a row in a collapsed group).
+    /// `rowFrame(row)`: where the row is drawn in `view` (zero for a row in a collapsed group). `leader`: the row
+    /// the user grabbed; it is the drag's first item (always imaged, under the pointer), then the others in order.
     func begin(event: NSEvent, rows: IndexSet, source: any RowSource, view: NSView, rowFrame: (Int) -> NSRect, secondary: Bool,
-               style: DragItemStyle = .row(iconPoints: 16)) {
-        let valid = rows.filteredIndexSet { $0 < source.rowCount }
+               style: DragItemStyle = .row(iconPoints: 16), leader: Int? = nil) {
+        let valid = Self.leaderFirst(rows.filteredIndexSet { $0 < source.rowCount }, leader: leader)
         guard !valid.isEmpty else { return }
         if let folder = source as? FolderModel, folder.isRemote {
             if let environment {
-                beginRemote(event: event, rows: Array(valid), folder: folder, view: view, rowFrame: rowFrame, style: style,
+                beginRemote(event: event, rows: valid, folder: folder, view: view, rowFrame: rowFrame, style: style,
                             environment: environment)
             }
             return
@@ -171,6 +229,12 @@ final class DragSourceController: NSObject, NSDraggingSource {
         begin(event: event, urls: valid.map { source.url(atRow: $0) }, typeIndices: sample.map { source.entry(atRow: $0).typeIndex },
               names: sample.map { source.displayName(atRow: $0) }, view: view, frame: { rowFrame(sample[$0]) }, secondary: secondary,
               style: style)
+    }
+
+    /// `rows` in order with `leader` (when it is one of them) moved to the front.
+    static func leaderFirst(_ rows: IndexSet, leader: Int?) -> [Int] {
+        guard let leader, rows.contains(leader) else { return Array(rows) }
+        return [leader] + rows.filter { $0 != leader }
     }
 
     /// Any URLs (the sidebar's tree folders): `typeIndices`, `names` and `frame(i)` describe the first of them, up to
@@ -189,10 +253,21 @@ final class DragSourceController: NSObject, NSDraggingSource {
         }
         let items: [NSDraggingItem] = (0..<count).map { index in
             let item = NSDraggingItem(pasteboardWriter: urls[index] as NSURL)
-            item.setDraggingFrame(images[index].frame, contents: images[index].image)
+            setImage(of: item, images[index], style: style, view: view, icon: { self.icon(typeIndices[index], style, view) },
+                     name: names?[index] ?? urls[index].lastPathComponent)
             return item
         }
-        start(items, view: view, event: event)
+        start(items, view: view, event: event, style: style)
+    }
+
+    /// A grid item gets separate icon and name components (the pile shows icons only); a row keeps one image.
+    private func setImage(of item: NSDraggingItem, _ image: (frame: NSRect, image: NSImage), style: DragItemStyle, view: NSView,
+                          icon: () -> CGImage, name: String) {
+        guard case .grid(let points) = style else { return item.setDraggingFrame(image.frame, contents: image.image) }
+        item.draggingFrame = image.frame
+        let components = DragImageComposer.gridComponents(icon: icon(), name: name, iconPoints: points, size: image.frame.size,
+                                                          flipped: view.isFlipped)
+        item.imageComponentsProvider = { components }
     }
 
     private func icon(_ typeIndex: UInt16, _ style: DragItemStyle, _ view: NSView) -> CGImage {
@@ -249,13 +324,14 @@ final class DragSourceController: NSObject, NSDraggingSource {
             let item = NSDraggingItem(pasteboardWriter: provider)
             // Every promise is a dragging item of its own; past the imaged ones they ride, invisible, with the first.
             if index < count {
-                item.setDraggingFrame(images[index].frame, contents: images[index].image)
+                setImage(of: item, images[index], style: style, view: view,
+                         icon: { self.icon(folder.entry(atRow: row).typeIndex, style, view) }, name: folder.displayName(atRow: row))
             } else {
                 item.setDraggingFrame(NSRect(origin: images[0].frame.origin, size: NSSize(width: 1, height: 1)), contents: nil)
             }
             return item
         }
-        start(items, view: view, event: event)
+        start(items, view: view, event: event, style: style)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -265,6 +341,22 @@ final class DragSourceController: NSObject, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
         // Remote drags carry their own pasteboard writers (the file promises); file URLs would point at nothing.
         if !pendingRemote { DragPasteboard.write(pendingURLs, secondary: pendingSecondary, to: session.draggingPasteboard) }
+    }
+
+    /// Native-first gather (Finder): spread out over the source view, a pile under the pointer once it leaves.
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        guard session === self.session, let next = pileChange(at: screenPoint) else { return }
+        session.draggingFormation = next ? .pile : .none
+    }
+
+    /// The new piled state when the pointer at `screenPoint` changes it, else nil.
+    func pileChange(at screenPoint: NSPoint) -> Bool? {
+        guard allowsPile, let view = sourceView, let window = view.window else { return nil }
+        let rect = window.convertToScreen(view.convert(view.visibleRect, to: nil))
+        let next = PileLatch.piled(piled, pointer: screenPoint, sourceRect: rect)
+        guard next != piled else { return nil }
+        piled = next
+        return next
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {

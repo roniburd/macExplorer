@@ -134,7 +134,10 @@ final class FileCollectionView: NSCollectionView, NSSpringLoadingDestination {
         owner.dropHighlight = nil
     }
 
-    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { owner != nil || super.prepareForDragOperation(sender) }
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let owner else { return super.prepareForDragOperation(sender) }
+        return owner.gridPrepareDrop(sender)
+    }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard let owner else { return super.performDragOperation(sender) }

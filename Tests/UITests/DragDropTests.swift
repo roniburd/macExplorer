@@ -521,4 +521,97 @@ final class DragDropTests: XCTestCase {
         XCTAssertEqual(registered(ColumnCellView()), [], "Columns cell")
         XCTAssertEqual(registered(SidebarCellView(header: false)), [], "sidebar cell")
     }
+
+    // MARK: native-first gather (Finder style)
+
+    func testGrabbedItemLeadsTheDrag() {
+        XCTAssertEqual(DragSourceController.leaderFirst(IndexSet([2, 5, 80, 90]), leader: 80), [80, 2, 5, 90])
+        XCTAssertEqual(DragSourceController.leaderFirst(IndexSet([2, 5]), leader: 7), [2, 5], "a leader outside the drag is ignored")
+        XCTAssertEqual(DragSourceController.leaderFirst(IndexSet([2, 5]), leader: nil), [2, 5])
+    }
+
+    func testIconsDragImagesTheGrabbedItemFirstEvenPastTheImageLimit() async throws {
+        let h = try await ContentTestHarness.make(self)
+        for i in 0..<100 { try h.file(String(format: "f%03d.txt", i)) }
+        let folder = try await h.openFolder()
+        let drag = DragSourceController(icons: h.context.icons)
+        var items: [NSDraggingItem] = []
+        drag.startSession = { _, started, _, _ in items = started; return NSObject() }
+        drag.reduceMotion = { false }
+        let view = FlippedView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        drag.begin(event: try dragEvent(), rows: IndexSet(0..<100), source: folder, view: view,
+                   rowFrame: { NSRect(x: 0, y: CGFloat($0) * 20, width: 96, height: 110) }, secondary: false,
+                   style: .grid(iconPoints: 64), leader: 90)
+        XCTAssertEqual(items.count, DragSourceController.imagedItemLimit)
+        XCTAssertEqual((items.first?.item as? URL)?.lastPathComponent, "f090.txt", "the grabbed item leads")
+        let keys = items[0].imageComponents?.map(\.key) ?? []
+        XCTAssertEqual(keys, [.icon, .label], "icons and names are separate so the pile shows icons only")
+        let icon = try XCTUnwrap(items[0].imageComponents?.first)
+        XCTAssertEqual(icon.frame.minY, 4, "top-down in a flipped view")
+        XCTAssertTrue(drag.allowsPile)
+    }
+
+    func testPileLatchGathersOutsideAndSpreadsBackInsideWithHysteresis() {
+        let rect = NSRect(x: 100, y: 100, width: 400, height: 300)
+        XCTAssertFalse(PileLatch.piled(false, pointer: NSPoint(x: 300, y: 250), sourceRect: rect), "inside: spread out")
+        XCTAssertFalse(PileLatch.piled(false, pointer: NSPoint(x: 505, y: 250), sourceRect: rect), "5 pt out: not yet")
+        XCTAssertTrue(PileLatch.piled(false, pointer: NSPoint(x: 509, y: 250), sourceRect: rect), "9 pt out: pile")
+        XCTAssertTrue(PileLatch.piled(true, pointer: NSPoint(x: 490, y: 250), sourceRect: rect), "10 pt back in: still piled")
+        XCTAssertFalse(PileLatch.piled(true, pointer: NSPoint(x: 470, y: 250), sourceRect: rect), "30 pt back in: spread out")
+    }
+
+    func testNoPileForListRowsRemoteDragsOrReduceMotion() async throws {
+        let h = try await ContentTestHarness.make(self)
+        let url = try h.file("a")
+        let drag = DragSourceController(icons: h.context.icons)
+        drag.startSession = { _, _, _, _ in NSObject() }
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        drag.reduceMotion = { false }
+        drag.begin(event: try dragEvent(), urls: [url], typeIndices: [TypeRegistry.dataIndex], view: view, frame: { _ in .zero },
+                   secondary: false, style: .row(iconPoints: 16))
+        XCTAssertFalse(drag.allowsPile, "list rows keep their layout")
+        drag.pressBegan()
+        drag.reduceMotion = { true }
+        drag.begin(event: try dragEvent(), urls: [url], typeIndices: [TypeRegistry.dataIndex], view: view, frame: { _ in .zero },
+                   secondary: false, style: .grid(iconPoints: 64))
+        XCTAssertFalse(drag.allowsPile, "Reduce Motion: no gathering")
+        XCTAssertNil(drag.pileChange(at: NSPoint(x: 10_000, y: 10_000)))
+    }
+
+    func testDropOntoAFolderFliesTheImagesIntoItsIconTouchingAtMostTheImagedItems() async throws {
+        let h = try await ContentTestHarness.make(self)
+        let (icons, folder) = try await hostIcons(h)
+        let info = FakeDraggingInfo(fileURLs: [h.url("a.txt"), h.url("b.txt")])
+        defer { info.release() }
+        info.draggingItemCount = 500
+        let dest = try XCTUnwrap(folder.row(named: "Dest"))
+        info.draggingLocation = windowPoint(ofItem: dest, in: icons)
+        XCTAssertEqual(icons.collectionView.draggingUpdated(info), .move)
+        XCTAssertTrue(icons.collectionView.prepareForDragOperation(info))
+        XCTAssertTrue(info.animatesToDestination)
+        XCTAssertTrue(icons.collectionView.performDragOperation(info))
+        XCTAssertEqual(info.enumeratedFrames.count, DragSourceController.imagedItemLimit)
+        XCTAssertEqual(Set(info.enumeratedFrames), [icons.folderIconTarget(dest)])
+        XCTAssertTrue(icons.layout.frame(forItem: dest).contains(icons.folderIconTarget(dest)))
+        try await h.waitUntil("moved into Dest") { h.exists("Dest/a.txt") && h.exists("Dest/b.txt") }
+    }
+
+    func testDropIntoTheDisplayedFolderDoesNotFlyAnywhere() async throws {
+        let h = try await ContentTestHarness.make(self)
+        try h.dir("Other"); try h.file("Other/x.txt")
+        let (icons, folder) = try await hostIcons(h)
+        let info = FakeDraggingInfo(fileURLs: [h.url("Other/x.txt")])
+        defer { info.release() }
+        info.draggingLocation = windowPoint(ofItem: try XCTUnwrap(folder.row(named: "c.txt")), in: icons)
+        XCTAssertEqual(icons.collectionView.draggingUpdated(info), .move)
+        XCTAssertTrue(icons.collectionView.prepareForDragOperation(info))
+        XCTAssertFalse(info.animatesToDestination)
+        XCTAssertTrue(icons.collectionView.performDragOperation(info))
+        XCTAssertEqual(info.enumeratedFrames, [])
+        try await h.waitUntil("moved") { h.exists("x.txt") }
+    }
+}
+
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }

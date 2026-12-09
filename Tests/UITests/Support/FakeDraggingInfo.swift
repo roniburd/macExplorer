@@ -27,10 +27,22 @@ final class FakeDraggingInfo: NSObject, @MainActor NSDraggingInfo {
     var draggingFormation: NSDraggingFormation = .default
     var animatesToDestination = false
     var numberOfValidItemsForDrop = 0
+    /// How many dragging items enumerateDraggingItems offers (default: one per URL), and the frames the
+    /// destination set on them.
+    var draggingItemCount: Int?
+    private(set) var enumeratedFrames: [NSRect] = []
     func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?,
                                 classes classArray: [AnyClass],
                                 searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
-                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        var stop: ObjCBool = false
+        for index in 0..<(draggingItemCount ?? draggingPasteboard.pasteboardItems?.count ?? 0) {
+            let item = NSDraggingItem(pasteboardWriter: NSPasteboardItem())
+            block(item, index, &stop)
+            enumeratedFrames.append(item.draggingFrame)
+            if stop.boolValue { return }
+        }
+    }
     var springLoadingHighlight: NSSpringLoadingHighlight = .none
     func resetSpringLoading() {}
 }
