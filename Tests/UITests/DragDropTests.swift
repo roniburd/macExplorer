@@ -489,6 +489,7 @@ final class DragDropTests: XCTestCase {
         info.draggingLocation = windowPoint(ofItem: try XCTUnwrap(folder.row(named: "c.txt")), in: icons)
         XCTAssertEqual(icons.collectionView.draggingUpdated(info), [], "over a file → the displayed folder, where they already are")
         XCTAssertNil(icons.dropHighlight)
+        XCTAssertEqual(info.numberOfValidItemsForDrop, 2, "a refused drop keeps the badge's count (0 would show 0)")
         icons.collectionView.draggingExited(info)
     }
 
@@ -551,13 +552,25 @@ final class DragDropTests: XCTestCase {
         XCTAssertTrue(drag.allowsPile)
     }
 
-    func testPileLatchGathersOutsideAndSpreadsBackInsideWithHysteresis() {
-        let rect = NSRect(x: 100, y: 100, width: 400, height: 300)
-        XCTAssertFalse(PileLatch.piled(false, pointer: NSPoint(x: 300, y: 250), sourceRect: rect), "inside: spread out")
-        XCTAssertFalse(PileLatch.piled(false, pointer: NSPoint(x: 505, y: 250), sourceRect: rect), "5 pt out: not yet")
-        XCTAssertTrue(PileLatch.piled(false, pointer: NSPoint(x: 509, y: 250), sourceRect: rect), "9 pt out: pile")
-        XCTAssertTrue(PileLatch.piled(true, pointer: NSPoint(x: 490, y: 250), sourceRect: rect), "10 pt back in: still piled")
-        XCTAssertFalse(PileLatch.piled(true, pointer: NSPoint(x: 470, y: 250), sourceRect: rect), "30 pt back in: spread out")
+    func testPileLatchGathersAShortWayIntoTheDragAndStays() {
+        let start = NSPoint(x: 100, y: 100)
+        XCTAssertFalse(PileLatch.piled(false, pointer: NSPoint(x: 120, y: 120), start: start), "28 pt: still lifting")
+        XCTAssertTrue(PileLatch.piled(false, pointer: NSPoint(x: 140, y: 100), start: start), "40 pt: pile")
+        XCTAssertTrue(PileLatch.piled(true, pointer: start, start: start), "back at the start: still a pile")
+    }
+
+    func testPileChangeReportsOnlyTheSwitch() async throws {
+        let h = try await ContentTestHarness.make(self)
+        let drag = DragSourceController(icons: h.context.icons)
+        drag.startSession = { _, _, _, _ in NSObject() }
+        drag.reduceMotion = { false }
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        drag.begin(event: try dragEvent(), urls: [try h.file("a"), try h.file("b")], typeIndices: [TypeRegistry.dataIndex], view: view,
+                   frame: { _ in .zero }, secondary: false, style: .grid(iconPoints: 64))
+        XCTAssertNil(drag.pileChange(at: NSPoint(x: 0, y: 0)), "the first move sets the start")
+        XCTAssertNil(drag.pileChange(at: NSPoint(x: 10, y: 0)))
+        XCTAssertEqual(drag.pileChange(at: NSPoint(x: 50, y: 0)), true)
+        XCTAssertNil(drag.pileChange(at: NSPoint(x: 0, y: 0)), "stays a pile")
     }
 
     func testNoPileForListRowsRemoteDragsOrReduceMotion() async throws {

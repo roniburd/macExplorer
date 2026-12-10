@@ -198,7 +198,7 @@ final class IconsViewController: NSViewController, FileListView, FocusableList, 
     var dropHighlight: GridDropHighlight? {
         didSet {
             if dropHighlight == nil { springLoadingOpens = false }
-            if dropHighlight != oldValue { dropHighlightChanged() }
+            if dropHighlight != oldValue { dropHighlightChanged(from: oldValue) }
         }
     }
     /// The highlighted folder is about to spring open: it is drawn emphasized.

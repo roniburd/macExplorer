@@ -97,14 +97,16 @@ final class DropTarget {
     }
 
     func validate(_ info: any NSDraggingInfo, destination: URL) -> NSDragOperation {
-        if RemoteScheme.isRemote(destination) { info.numberOfValidItemsForDrop = 0; return [] }
+        // The count badge always shows how many items are dragged; a refused drop shows the no-drop cursor instead
+        // (a 0 count would replace the badge's number with 0).
+        if RemoteScheme.isRemote(destination) { return [] }
         // Our own drag out of a repository (spec §4.5): copy only, downloaded then copied by RemoteTransfer.
         if !RemoteItemsPasteboard.read(info.draggingPasteboard).isEmpty { return destination.isFileURL ? .copy : [] }
         if Self.isPromiseOnly(info.draggingPasteboard) { return .copy }
         let urls = sources(info)
         let op = operation(sources: urls, destination: destination, modifiers: DragModifiers(NSEvent.modifierFlags),
                            secondary: DragPasteboard.isSecondary(info.draggingPasteboard))
-        info.numberOfValidItemsForDrop = op == .none ? 0 : urls.count
+        if !urls.isEmpty { info.numberOfValidItemsForDrop = urls.count }
         return Self.dragOperation(op)
     }
 

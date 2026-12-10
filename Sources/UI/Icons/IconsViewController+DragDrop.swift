@@ -95,14 +95,12 @@ extension IconsViewController {
         return (result.url, result.retargetToFolder, row, result.retargetToFolder ? nil : row)
     }
 
-    func dropHighlightChanged() {
+    /// Only a folder item is highlighted (as in Finder): a drop into the displayed folder draws nothing, so moving
+    /// across items and the gaps between them doesn't flash a ring around the grid.
+    func dropHighlightChanged(from old: GridDropHighlight?) {
+        func row(_ highlight: GridDropHighlight?) -> Int? { if case .item(let row)? = highlight { row } else { nil } }
+        guard row(old) != row(dropHighlight) else { return }
         reloadSelectionDrawing()
-        scrollView.wantsLayer = true
-        let ring = dropHighlight == .folder
-        scrollView.effectiveAppearance.performAsCurrentDrawingAppearance {
-            scrollView.layer?.borderColor = ring ? NSColor.selectedContentBackgroundColor.cgColor : nil
-        }
-        scrollView.layer?.borderWidth = ring ? 2 : 0
     }
 }
 

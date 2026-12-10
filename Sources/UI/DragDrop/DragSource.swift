@@ -132,15 +132,13 @@ enum DragImageComposer {
     }
 }
 
-/// When a drag gathers into a pile (Finder style): only once the pointer is well outside the source view, and it
-/// spreads out again only well back inside, so it doesn't flap at the edge.
+/// When a drag gathers into a pile: a short way into the drag (the items lift where they are first), and it stays
+/// a pile for the rest of the drag, so it never flaps.
 enum PileLatch {
-    static let gatherOutside: CGFloat = 8
-    static let spreadInside: CGFloat = 24
+    static let gatherDistance: CGFloat = 40
 
-    static func piled(_ piled: Bool, pointer: NSPoint, sourceRect: NSRect) -> Bool {
-        if piled { return !sourceRect.insetBy(dx: spreadInside, dy: spreadInside).contains(pointer) }
-        return !sourceRect.insetBy(dx: -gatherOutside, dy: -gatherOutside).contains(pointer)
+    static func piled(_ piled: Bool, pointer: NSPoint, start: NSPoint) -> Bool {
+        piled || hypot(pointer.x - start.x, pointer.y - start.y) >= gatherDistance
     }
 }
 
@@ -164,6 +162,8 @@ final class DragSourceController: NSObject, NSDraggingSource {
     private weak var sourceView: NSView?
     private(set) var allowsPile = false
     private(set) var piled = false
+    /// Where the drag started, in screen coordinates.
+    private var startPoint: NSPoint?
     /// Seam for tests: Reduce Motion keeps the group spread out everywhere.
     var reduceMotion: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Starts the AppKit session (tests replace it: a real session would run a drag loop). Nil: no session started.
@@ -199,6 +199,7 @@ final class DragSourceController: NSObject, NSDraggingSource {
         sourceView = nil
         allowsPile = false
         piled = false
+        startPoint = nil
     }
 
     private func start(_ items: [NSDraggingItem], view: NSView, event: NSEvent, style: DragItemStyle) {
@@ -339,11 +340,12 @@ final class DragSourceController: NSObject, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        startPoint = screenPoint
         // Remote drags carry their own pasteboard writers (the file promises); file URLs would point at nothing.
         if !pendingRemote { DragPasteboard.write(pendingURLs, secondary: pendingSecondary, to: session.draggingPasteboard) }
     }
 
-    /// Native-first gather (Finder): spread out over the source view, a pile under the pointer once it leaves.
+    /// The items lift where they are, then gather into a pile under the pointer a short way into the drag.
     func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
         guard session === self.session, let next = pileChange(at: screenPoint) else { return }
         session.draggingFormation = next ? .pile : .none
@@ -351,9 +353,10 @@ final class DragSourceController: NSObject, NSDraggingSource {
 
     /// The new piled state when the pointer at `screenPoint` changes it, else nil.
     func pileChange(at screenPoint: NSPoint) -> Bool? {
-        guard allowsPile, let view = sourceView, let window = view.window else { return nil }
-        let rect = window.convertToScreen(view.convert(view.visibleRect, to: nil))
-        let next = PileLatch.piled(piled, pointer: screenPoint, sourceRect: rect)
+        guard allowsPile else { return nil }
+        let start = startPoint ?? screenPoint
+        startPoint = start
+        let next = PileLatch.piled(piled, pointer: screenPoint, start: start)
         guard next != piled else { return nil }
         piled = next
         return next
