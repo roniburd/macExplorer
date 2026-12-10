@@ -1907,6 +1907,17 @@
         }
       }
     },
+    "Copy Layout Diagnostics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Layout Diagnostics"
+          }
+        }
+      }
+    },
     "Copy Path As" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6205,6 +6216,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show Hidden Items"
+          }
+        }
+      }
+    },
+    "Show Layout Log" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Layout Log"
           }
         }
       }

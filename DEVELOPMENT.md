@@ -130,6 +130,25 @@ Sandboxed runs never query the real Spotlight index and never download from iClo
 For a bigger test tree, run `scripts/make-fixtures.sh`.
 It makes odd names, emoji, symlinks, packages and locked files, and prints the folder's path.
 
+## Debug layout problems
+
+When toolbar or command bar icons overlap their titles, a title is cut to a letter, or items vanish into the
+toolbar's overflow (»), turn on layout debugging in any build, release ones included, and relaunch:
+
+```bash
+defaults write com.macexplorer.app macxLayoutDebug -bool YES    # or run with MACX_LAYOUT_DEBUG=1
+```
+
+While it is on, the command bar logs its layout whenever it changes: its width, the width its titles need, whether it
+shows titles or icons only, and each button's frame against its intrinsic width.
+A button narrower than it needs is marked `SQUEEZED` in the log and outlined in red in the window.
+Each window also logs which toolbar items a resize moves into the overflow.
+When the problem is on screen, choose Help › Copy Layout Diagnostics: it copies the window's full report (screen,
+toolbar items and their view trees, the command bar) and adds it to the log.
+Help › Show Layout Log reveals `~/Library/Logs/MacExplorer/layout.log`, which is kept under 4 MB.
+To follow it live, run `log stream --predicate 'subsystem == "com.macexplorer.app" AND category == "layout"'`.
+To turn it off, run `defaults delete com.macexplorer.app macxLayoutDebug`.
+
 ---
 
 ## Tests

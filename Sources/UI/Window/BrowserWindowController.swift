@@ -25,6 +25,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// Settings › Advanced "Show the full path in the window title" applies to open windows (P1-30).
     private var titleLoop: ObservationLoop?
     private var fieldEditorUndo: (owner: ObjectIdentifier, manager: UndoManager)?
+    /// Layout debugging: the toolbar items last logged as in the overflow.
+    var layoutDebugOverflow: String?
 
     init(context: UIContext, initialURL: URL) {
         self.context = context

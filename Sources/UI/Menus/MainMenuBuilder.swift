@@ -198,12 +198,18 @@ import Core
     }
 
     private static func helpItems() -> [NSMenuItem] {
-        [
+        var items: [NSMenuItem] = [
             standard("MacExplorer Help", #selector(NSApplication.showHelp(_:))),
             .separator(),
             standard("Report a Bug…", FeedbackActions.reportBugAction),
             standard("Request a Feature…", FeedbackActions.requestFeatureAction),
         ]
+        if LayoutDebug.isEnabled {    // defaults write com.macexplorer.app macxLayoutDebug -bool YES
+            items += [.separator(),
+                      standard("Copy Layout Diagnostics", BrowserWindowController.copyLayoutDiagnosticsAction),
+                      standard("Show Layout Log", BrowserWindowController.showLayoutLogAction)]
+        }
+        return items
     }
 
     // MARK: items

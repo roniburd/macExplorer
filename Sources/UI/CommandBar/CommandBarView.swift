@@ -27,7 +27,9 @@ final class CommandBarView: NSView {
     let deleteButton: NSButton
     private var buttons: [Command: NSButton] = [:]
     private var deleteCommand: Command = .moveToTrash
-    private let stack = NSStackView()
+    let stack = NSStackView()
+    /// Layout debugging (LayoutDebug): the last layout logged, so an unchanged layout is not logged again.
+    var debugSignature: String?
     /// Titled buttons show only their icons (tool tips and accessibility labels keep the titles): the bar is
     /// narrower than it needs with titles, which would otherwise cut one button's title to a letter ("+ N").
     private(set) var isCompact = false
@@ -115,6 +117,11 @@ final class CommandBarView: NSView {
         updateCompact()
     }
 
+    override func layout() {
+        super.layout()
+        if LayoutDebug.isEnabled { debugAfterLayout() }
+    }
+
     /// The width the bar needs to show every title, whichever mode it is in now.
     var titledWidth: CGFloat {
         let views = stack.arrangedSubviews.filter { !$0.isHidden }
@@ -129,8 +136,10 @@ final class CommandBarView: NSView {
 
     private func updateCompact() {
         guard bounds.width > 0 else { return }
-        let compact = bounds.width < titledWidth
+        let needed = titledWidth
+        let compact = bounds.width < needed
         guard compact != isCompact else { return }
+        LayoutDebug.record("command bar: \(compact ? "icons only" : "titles") at width \(LayoutDebug.fmt(bounds.width)), titles need \(LayoutDebug.fmt(needed))")
         isCompact = compact
         for control in controls {
             guard let button = control as? NSButton, !button.title.isEmpty else { continue }
