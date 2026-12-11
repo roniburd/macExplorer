@@ -225,6 +225,26 @@ final class CommandBarTests: XCTestCase {
         XCTAssertFalse(bar.isCompact, "titles come back once they fit")
     }
 
+    /// Setting a title on an icon-only button turns it into imageOverlaps (macOS 26), so a selection that lit the
+    /// compact bar up drew each title on top of its icon (v0.14.0). Every enabled-state change, and ⇧ swapping Delete,
+    /// must keep icon-only buttons icon-only.
+    func testCompactBarStaysIconsOnlyWhenButtonsLightUp() {
+        let bar = CommandBarView()
+        bar.update(state: CommandState(), focus: .content, shiftHeld: false)
+        bar.frame = NSRect(x: 0, y: 0, width: bar.titledWidth - 40, height: 28)
+        bar.layoutSubtreeIfNeeded()
+        XCTAssertTrue(bar.isCompact)
+        for shiftHeld in [false, true, false] {
+            bar.update(state: CommandState(selectionCount: 1, canPaste: true), focus: .content, shiftHeld: shiftHeld)
+            bar.update(state: CommandState(), focus: .content, shiftHeld: shiftHeld)
+            bar.update(state: CommandState(selectionCount: 2), focus: .content, shiftHeld: shiftHeld)
+            for control in bar.controls {
+                guard let button = control as? NSButton, !button.title.isEmpty else { continue }
+                XCTAssertEqual(button.imagePosition, .imageOnly, "\(button.title), shift \(shiftHeld)")
+            }
+        }
+    }
+
     /// Opening with the preview pane squeezes the bar for a moment during layout; the titles must come back in full
     /// (v0.2.0-beta.22 kept New at 30 pt, "+ N", because its attributed title wrapped).
     func testBarInTheBrowserWindowWithThePreviewPaneShowsFullTitles() async throws {

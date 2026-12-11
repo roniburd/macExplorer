@@ -141,10 +141,14 @@ final class CommandBarView: NSView {
         guard compact != isCompact else { return }
         LayoutDebug.record("command bar: \(compact ? "icons only" : "titles") at width \(LayoutDebug.fmt(bounds.width)), titles need \(LayoutDebug.fmt(needed))")
         isCompact = compact
-        for control in controls {
-            guard let button = control as? NSButton, !button.title.isEmpty else { continue }
-            button.imagePosition = compact ? .imageOnly : .imageLeading
-        }
+        for control in controls { if let button = control as? NSButton { applyImagePosition(button) } }
+    }
+
+    /// Icon alone when compact, icon then title otherwise. Call again after every title write: AppKit turns an
+    /// icon-only button with a title into imageOverlaps, drawing the title on top of the icon (macOS 26, v0.14.0).
+    private func applyImagePosition(_ button: NSButton) {
+        guard !button.title.isEmpty else { return }
+        button.imagePosition = isCompact ? .imageOnly : .imageLeading
     }
 
     // MARK: look
@@ -176,6 +180,7 @@ final class CommandBarView: NSView {
                 .font: button.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
                 .paragraphStyle: Self.singleLine,
             ])
+            applyImagePosition(button)
         }
     }
 
@@ -193,7 +198,7 @@ final class CommandBarView: NSView {
         guard command != deleteCommand else { return }
         deleteCommand = command
         Self.configure(deleteButton, command)
-        if isCompact { deleteButton.imagePosition = .imageOnly }
+        applyImagePosition(deleteButton)
         updateCompact()                     // "Delete Permanently" is wider
         looks[ObjectIdentifier(deleteButton)]?.symbol = CommandBarTitles.symbol(command)
         looks[ObjectIdentifier(deleteButton)]?.drawnEnabled = nil   // configure reset the image and title
